@@ -11,6 +11,12 @@ from lanebot.sim.map_lane import next_straightest
 
 log = logging.getLogger(__name__)
 
+# Map loads and the first frames of new cameras (shader compilation on CARLA 1.0 / UE5)
+# can take minutes. Normal calls use carla.timeout_s from the config; these slow
+# operations temporarily raise the client timeout to this value (used here and in
+# sensors.py), then set it back.
+SLOW_OP_TIMEOUT_S = 180.0
+
 # CARLA 0.9.x blueprint ids -> their CARLA 1.0 replacement. Configs keep the old
 # ids; find_blueprint() uses the replacement only when the old id is missing.
 BLUEPRINT_ALIASES = {
@@ -80,8 +86,12 @@ class CarlaWorld:
         c = self.cfg["carla"]
         world = self.client.get_world()
         if c.get("reload_map") or not world.get_map().name.split("/")[-1].startswith(c["map"]):
-            log.info("loading map %s", c["map"])
-            world = self.client.load_world(c["map"])
+            log.info("loading map %s (can take a few minutes)", c["map"])
+            self.client.set_timeout(SLOW_OP_TIMEOUT_S)
+            try:
+                world = self.client.load_world(c["map"])
+            finally:
+                self.client.set_timeout(float(c["timeout_s"]))
         self.world = world
         self.map = world.get_map()
         self.original_settings = world.get_settings()
