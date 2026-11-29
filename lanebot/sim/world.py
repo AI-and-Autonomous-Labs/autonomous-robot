@@ -11,6 +11,53 @@ from lanebot.sim.map_lane import next_straightest
 
 log = logging.getLogger(__name__)
 
+# CARLA 0.9.x blueprint ids -> their CARLA 1.0 replacement. Configs keep the old
+# ids; find_blueprint() uses the replacement only when the old id is missing.
+BLUEPRINT_ALIASES = {
+    "vehicle.audi.a2": "vehicle.mini.cooper",
+    "vehicle.carlamotors.carlacola": "vehicle.carlacola.actors",
+    "static.prop.box01": "static.prop.creasedbox01",
+    "static.prop.box02": "static.prop.creasedbox01",
+    "static.prop.box03": "static.prop.creasedbox01",
+}
+
+
+def find_blueprint(world, blueprint_id: str):
+    """Return the blueprint for blueprint_id on any CARLA version (SCRUM-23/25).
+
+    Order: the exact id -> its BLUEPRINT_ALIASES replacement -> any blueprint of
+    the same kind (a four-wheeled vehicle, or a static prop), with a warning.
+    Raises ValueError if nothing fits.
+    """
+    lib = world.get_blueprint_library()
+    candidates = [blueprint_id]
+    if blueprint_id in BLUEPRINT_ALIASES:
+        candidates.append(BLUEPRINT_ALIASES[blueprint_id])
+    for bid in candidates:
+        try:
+            bp = lib.find(bid)
+        except (IndexError, RuntimeError, ValueError):
+            continue
+        if bp is not None:
+            if bid != blueprint_id:
+                log.info("blueprint %s not available, using %s", blueprint_id, bid)
+            return bp
+
+    kind = blueprint_id.split(".", 1)[0]               # "vehicle" or "static"
+    pool = sorted(lib.filter(f"{kind}.*"), key=lambda b: b.id)
+    if kind == "vehicle":
+        def four_wheels(b):
+            try:
+                return b.get_attribute("number_of_wheels").as_int() == 4
+            except Exception:
+                return True
+        pool = [b for b in pool if four_wheels(b)] or pool
+    if not pool:
+        raise ValueError(f"blueprint {blueprint_id!r} not found and no {kind}.* blueprint available")
+    log.warning("blueprint %s not available on this CARLA version, using %s instead "
+                "(set the blueprint id in the config to choose another)", blueprint_id, pool[0].id)
+    return pool[0]
+
 
 class CarlaWorld:
     def __init__(self, cfg: dict):
@@ -51,7 +98,7 @@ class CarlaWorld:
 
     def spawn_ego(self, spawn_index=None):
         v = self.cfg["vehicle"]
-        bp = self.world.get_blueprint_library().find(v["blueprint"])
+        bp = find_blueprint(self.world, v["blueprint"])
         if bp.has_attribute("role_name"):
             bp.set_attribute("role_name", v.get("role_name", "hero"))
         spawn_points = self.map.get_spawn_points()
