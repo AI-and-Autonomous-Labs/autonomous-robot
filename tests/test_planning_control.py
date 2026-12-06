@@ -12,6 +12,7 @@ from lanebot.control.longitudinal import LongitudinalController, SpeedPlanner, c
 from lanebot.control.pid import PID  # noqa: E402
 from lanebot.interfaces import DriveState, LaneEstimate, ObstacleInfo  # noqa: E402
 from lanebot.planning.avoidance import AvoidanceManeuver  # noqa: E402
+from lanebot.planning.lane_bridge import MapLaneBridge  # noqa: E402
 from lanebot.planning.safety import SafetyModel  # noqa: E402
 from lanebot.planning.state_machine import BehaviourStateMachine  # noqa: E402
 
@@ -171,6 +172,24 @@ class TestStateMachine(unittest.TestCase):
             out = f.update(lane(), NO_OBS, 0.0, DT)
         self.assertEqual(out.state, DriveState.FOLLOW_LANE)
 
+    def test_lane_hidden_by_close_obstacle_keeps_stopping(self):
+        f = self.fsm()
+        f.update(lane(), obs(10), 6.0, DT)
+        self.assertEqual(f.state, DriveState.BRAKING)
+        out = None
+        for i in range(int(3 * CFG["safety"]["lane_lost_time_s"] / DT)):   # parked car fills the camera view
+            out = f.update(LaneEstimate.invalid(), obs(4.0 - 0.01 * i), max(0.0, 2.0 - 0.1 * i), DT)
+        self.assertEqual(out.state, DriveState.STOPPED)
+        self.assertEqual(out.speed_cap_mps, 0.0)
+
+    def test_lane_lost_with_far_obstacle_is_safe_stop(self):
+        f = self.fsm()
+        f.update(lane(), obs(15), 8.3, DT)
+        self.assertEqual(f.state, DriveState.BRAKING)
+        for _ in range(int(CFG["safety"]["lane_lost_time_s"] / DT) + 1):
+            out = f.update(LaneEstimate.invalid(), obs(14), 7.0, DT)
+        self.assertEqual(out.state, DriveState.SAFE_STOP)
+
     def test_avoidance_flow(self):
         f = self.fsm(avoid=True)
         f.update(lane(), obs(6), 5.0, DT)
@@ -197,6 +216,43 @@ class TestStateMachine(unittest.TestCase):
         for _ in range(200):
             f.update(lane(), obs(4.0), 0.0, DT, left_lane_free=False)
         self.assertEqual(f.state, DriveState.STOPPED)
+
+
+class TestMapLaneBridge(unittest.TestCase):
+    BRIDGE = {"enabled": True, "max_distance_m": 10.0, "recover_frames": 3, "confidence": 0.5}
+
+    def test_disabled_passes_vision_through(self):
+        b = MapLaneBridge({"enabled": False})
+        out = b.select(LaneEstimate.invalid("vision"), lane(0.2), 0.4)
+        self.assertFalse(out.valid)
+
+    def test_bridges_then_runs_out(self):
+        b = MapLaneBridge(self.BRIDGE)
+        out = b.select(LaneEstimate.invalid("vision"), lane(0.2), 0.4)
+        self.assertTrue(out.valid)
+        self.assertEqual(out.source, "map_bridge")
+        self.assertAlmostEqual(out.offset_m, 0.2)
+        self.assertEqual(out.confidence, 0.5)
+        for _ in range(30):                              # 12 m > 10 m budget
+            out = b.select(LaneEstimate.invalid("vision"), lane(0.2), 0.4)
+        self.assertFalse(out.valid)
+
+    def test_budget_refills_only_after_stable_vision(self):
+        b = MapLaneBridge(self.BRIDGE)
+        for _ in range(30):
+            b.select(LaneEstimate.invalid("vision"), lane(), 0.4)
+        b.select(lane(), lane(), 0.4)                    # one good frame: flicker, no refill
+        self.assertFalse(b.select(LaneEstimate.invalid("vision"), lane(), 0.4).valid)
+        for _ in range(3):
+            self.assertEqual(b.select(lane(), lane(), 0.4).source, "test")
+        self.assertTrue(b.select(LaneEstimate.invalid("vision"), lane(), 0.4).valid)
+
+    def test_bridge_keeps_state_machine_out_of_safe_stop(self):
+        f = BehaviourStateMachine(CFG["safety"], CFG["control"]["speed"], CFG["avoidance"])
+        b = MapLaneBridge(self.BRIDGE)
+        for _ in range(int(CFG["safety"]["lane_lost_time_s"] / DT) + 1):   # 1 s at 8 m/s < 10 m
+            out = f.update(b.select(LaneEstimate.invalid("vision"), lane(), 8.0 * DT), NO_OBS, 8.0, DT)
+        self.assertEqual(out.state, DriveState.FOLLOW_LANE)
 
 
 class TestAvoidanceProfile(unittest.TestCase):

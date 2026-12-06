@@ -80,6 +80,8 @@ class ObstacleSpawner:
                                   tf.location.z + 0.2)
         rot = self.carla.Rotation(yaw=tf.rotation.yaw + float(spec.get("yaw_offset_deg", 0.0)))
         bp = find_blueprint(self.sim.world, spec["blueprint"])
+        if bp.has_attribute("role_name"):
+            bp.set_attribute("role_name", "lanebot_obstacle")     # lets a later run clean it up after a crash
         actor = self.sim.world.try_spawn_actor(bp, self.carla.Transform(loc, rot))
         if actor is None:
             log.error("could not spawn obstacle %s at %.0f m", spec["blueprint"], spec["distance_m"])
@@ -104,10 +106,10 @@ class ObstacleSpawner:
         self.spawned.clear()
 
 
-def gap_to_obstacles(ego, obstacles) -> float:
+def gap_to_obstacles(ego, obstacles, max_lateral_m: float = 2.0, max_ahead_m: float = 80.0) -> float:
     """Ground-truth bumper-to-obstacle gap along the ego heading (for logs and pass/fail).
 
-    Only counts obstacles roughly in front (|lateral| < 2 m); returns inf if none.
+    Only counts obstacles roughly in front (|lateral| < max_lateral_m); returns inf if none.
     """
     tf = ego.get_transform()
     yaw = math.radians(tf.rotation.yaw)
@@ -121,6 +123,6 @@ def gap_to_obstacles(ego, obstacles) -> float:
         lateral = -dx * fy + dy * fx
         bb = getattr(ob, "bounding_box", None)
         ob_ext = bb.extent.x if bb is not None else 0.5
-        if ahead > 0 and abs(lateral) < 2.0:
+        if 0 < ahead < max_ahead_m and abs(lateral) < max_lateral_m:
             best = min(best, ahead - ego_ext - ob_ext)
     return best

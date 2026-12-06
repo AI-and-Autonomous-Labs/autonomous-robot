@@ -7,11 +7,18 @@ flowchart LR
     subgraph CARLA["sim/ (only code that imports carla)"]
         W[CarlaWorld<br/>world.py] --> R[SensorRig<br/>sensors.py]
         M[MapLaneReference<br/>map_lane.py]
+        RT[Route / RouteLaneReference<br/>route.py]
+        TL[TrafficLightMonitor<br/>traffic_lights.py]
         O[ObstacleSpawner<br/>obstacles.py]
+        TR[TrafficSpawner + ScriptedActors<br/>traffic.py, scripted.py]
     end
     R -- "SensorFrame<br/>image, LiDAR (vehicle frame), speed" --> LD[VisionLaneDetector<br/>perception/lane_detector.py]
     R -- SensorFrame --> OD[LidarObstacleDetector<br/>perception/obstacle_detector.py]
     LD -- LaneEstimate --> OD
+    RT -- "LaneEstimate (route; in junctions)" --> SM
+    OD -- ObstacleInfo --> LT[LeadTracker<br/>planning/following.py]
+    LT -- "ObstacleInfo + speed" --> SM
+    TL -- TrafficLightInfo --> SM
     M -- "LaneEstimate (ground truth / avoidance)" --> SM
     LD -- LaneEstimate --> SM[BehaviourStateMachine<br/>planning/state_machine.py]
     OD -- ObstacleInfo --> SM
@@ -49,7 +56,15 @@ control bug.
 ```mermaid
 stateDiagram-v2
     [*] --> FOLLOW_LANE
-    FOLLOW_LANE --> BRAKING: obstacle within brake trigger distance
+    FOLLOW_LANE --> FOLLOW_VEHICLE: moving vehicle within follow range
+    FOLLOW_LANE --> STOP_AT_LIGHT: red / stoppable yellow light ahead
+    FOLLOW_VEHICLE --> FOLLOW_LANE: lead gone for clear_time
+    FOLLOW_VEHICLE --> STOPPED: lead stopped, we stand still
+    FOLLOW_VEHICLE --> STOP_AT_LIGHT: stop line closer than the lead
+    STOPPED --> FOLLOW_VEHICLE: vehicle ahead drives off
+    BRAKING --> FOLLOW_VEHICLE: obstacle turns out to move
+    STOP_AT_LIGHT --> FOLLOW_LANE: light green
+    FOLLOW_LANE --> BRAKING: standing obstacle within brake trigger distance
     BRAKING --> STOPPED: speed below 0.15 m/s
     BRAKING --> FOLLOW_LANE: obstacle gone for clear_time
     STOPPED --> FOLLOW_LANE: path clear for resume_time
@@ -65,10 +80,42 @@ stateDiagram-v2
 | State | Speed cap | Steering reference |
 |---|---|---|
 | FOLLOW_LANE | cruise, reduced by `approach_speed(d)` if an obstacle is seen | lane centre |
+| FOLLOW_VEHICLE | `v_lead + k·(d − (4 m + 1.5 s·v))`, bounded so a stop still fits if the lead brakes hard | lane centre |
+| STOP_AT_LIGHT | `approach_speed` to 1 m before the stop line | lane centre (route in junctions) |
 | BRAKING | `approach_speed(d)`; full brake if d < emergency distance | lane centre |
 | STOPPED | 0 (holding brake) | lane centre |
 | AVOIDING | `avoidance.speed_kmh` | original lane centre (map) + offset profile |
 | SAFE_STOP | 0 | last lane estimate, steering decays to straight |
+
+In every state except STOPPED, SAFE_STOP and AVOIDING the speed cap is the minimum of all active
+limits (cruise, obstacle or lead vehicle, stop line), so the state only labels the dominant reason.
+
+## City driving
+
+* **Route** (`sim/route.py`): planned from the spawn point through the road graph. About `lookahead_m`
+  (100 m) before each junction the planner picks the turn (`route.turns`, then `route.then`) from what the car's
+  lane and its same-direction neighbours offer; if the turn needs the neighbour lane, the route gets a
+  lane-change section on that lane (a 20 m change, done 10 m before the junction, only where the markings allow
+  it). `LaneChangeExecutor` starts the change when the target lane is clear (LiDAR ahead, simulator positions
+  beside and behind); until then the car stays in its lane and, at the latest start point, waits. With `route.enabled` the ground-truth lane is the route lane, so
+  `lane_detection.source: map` steers through junction turns. With vision lanes, `JunctionHandover`
+  (`planning/lane_bridge.py`) uses the route lane from 12 m before a junction until vision has the lane again
+  after it and agrees with the route lane (0.35 m, 5°). Everywhere else on the route the camera is
+  cross-checked against the map: lost, or off by more than 0.6 m or 5° for 3 frames, and the route lane takes over
+  (the camera gets the lane back only where the route bends less than 0.02 1/m: in bends it lags)
+  until they agree again. `summary.yaml` reports the share of the distance driven on each lane source.
+  Without a route (Town04 scenarios) the handover applies only at junctions with a traffic light, using the
+  map's straightest lane: after stopping on the stop line the camera sees only the junction and must not
+  steer on stray paint. Other junctions (highway ramps) are left to the camera, as before. The route lane gives offset/heading from a short polynomial fit and the steering feed-forward from
+  the route's own curvature; the obstacle corridor follows the route points (`lateral_to_path`).
+* **Lead vehicles** (`planning/following.py`): the LiDAR distance history gives the obstacle's speed
+  (`v_ego + d(distance)/dt`). Faster than 1.5 m/s = a vehicle to follow, otherwise a standing obstacle as before.
+* **Traffic lights** (`sim/traffic_lights.py`, `planning/traffic_light.py`): the stop lines of all lights are
+  indexed by road/lane; the first one on the path ahead is the light that applies. Its state comes from the
+  simulator (V2I-style), not from the camera. Red = stop 1 m before the line; yellow = stop only if a
+  comfortable stop still fits (decided once); red-light violations are counted.
+* **Traffic** (`sim/traffic.py`): NPC cars on the Traffic Manager (synchronous, seeded) and AI pedestrians.
+  `sim/scripted.py` moves a lead car or a crossing pedestrian kinematically for repeatable tests.
 
 ## Stopping distance (SCRUM-35)
 
@@ -81,13 +128,14 @@ stateDiagram-v2
 ## Package layout
 
 ```
-config/            default.yaml (all parameters), scenarios.yaml (tests)
+config/            default.yaml (all parameters), city.yaml (Town10HD city preset), scenarios.yaml (tests)
 lanebot/
   interfaces.py    shared data types
   app.py           main loop
-  sim/             CARLA: world, sensors, obstacles, map lane reference
+  sim/             CARLA: world, sensors, obstacles, map lane reference, route, traffic_lights,
+                   traffic (Traffic Manager + pedestrians), scripted (lead car / crossing pedestrian)
   perception/      lane_detector, obstacle_detector, camera_geometry
-  planning/        state_machine, safety, avoidance
+  planning/        state_machine, safety, avoidance, following (ACC), traffic_light, lane_bridge
   control/         pid, lateral, longitudinal
   utils/           run_logger, debug_view
 scripts/           command-line tools (one per ticket, see README)

@@ -32,9 +32,9 @@ class SafetyModel:
     def emergency_distance(self, v: float) -> float:
         return self.stopping_distance(v, self.a_max) + self.min_gap
 
-    def approach_speed(self, distance: float) -> float:
-        """Max speed that still allows a comfortable stop stop_margin before the obstacle."""
-        d = distance - self.stop_margin - 0.0
+    def approach_speed(self, distance: float, margin: float = None) -> float:
+        """Max speed that still allows a comfortable stop `margin` (default stop_margin) before the obstacle."""
+        d = distance - (self.stop_margin if margin is None else margin)
         if d <= 0:
             return 0.0
         # solve v*t + v^2/(2a) = d for v

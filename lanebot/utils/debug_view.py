@@ -13,12 +13,14 @@ from lanebot.interfaces import LaneEstimate, ObstacleInfo, PlannerOutput
 STATE_COLOURS = {
     "FOLLOW_LANE": (80, 200, 80), "BRAKING": (0, 165, 255), "STOPPED": (0, 0, 255),
     "AVOIDING": (255, 160, 0), "SAFE_STOP": (180, 0, 180),
+    "FOLLOW_VEHICLE": (255, 255, 0), "STOP_AT_LIGHT": (0, 0, 200),
 }
 
 
 def draw_overlay(image: np.ndarray, lane: LaneEstimate, detector=None,
                  obstacle: Optional[ObstacleInfo] = None, plan: Optional[PlannerOutput] = None,
-                 speed_mps: float = 0.0, steer: float = 0.0, gt: Optional[LaneEstimate] = None) -> np.ndarray:
+                 speed_mps: float = 0.0, steer: float = 0.0, gt: Optional[LaneEstimate] = None,
+                 light=None) -> np.ndarray:
     out = image.copy()
     if detector is not None and lane.valid:
         xs = np.linspace(detector.bev.x_near_m + detector.cam_x, detector.bev.x_far_m + detector.cam_x, 30)
@@ -56,7 +58,13 @@ def draw_overlay(image: np.ndarray, lane: LaneEstimate, detector=None,
     if gt is not None and gt.valid:
         lines.append(f"true offset {gt.offset_m:+.2f} m")
     if obstacle is not None:
-        lines.append(f"obstacle: {obstacle.distance_m:.1f} m" if obstacle.detected else "obstacle: none")
+        if obstacle.detected:
+            v = "" if obstacle.speed_mps is None else f", moving {obstacle.speed_mps * 3.6:.0f} km/h"
+            lines.append(f"obstacle: {obstacle.distance_m:.1f} m{v}")
+        else:
+            lines.append("obstacle: none")
+    if light is not None and light.present:
+        lines.append(f"light: {light.state} in {light.distance_m:.1f} m")
     panel = out.copy()
     cv2.rectangle(panel, (0, 0), (390, 12 + 24 * len(lines)), (0, 0, 0), -1)
     out = cv2.addWeighted(panel, 0.55, out, 0.45, 0)

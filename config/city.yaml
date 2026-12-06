@@ -1,0 +1,45 @@
+# City driving preset: merged over config/default.yaml.
+#   python scripts/run.py --config config/city.yaml
+#   python scripts/run.py --config config/city.yaml --set traffic.vehicles=50 --set route.turns=[right,left]
+#
+# Town10HD_Opt (in the base CARLA 1.0 package): 15 signalised junctions, two-lane roads,
+# crosswalks. NPC cars drive on the Traffic Manager and obey the lights; pedestrians walk the
+# sidewalks. The ego follows a planned route through the junctions and stops at red lights.
+
+carla:
+  map: Town10HD_Opt
+  weather: ClearNoon
+
+vehicle:
+  spawn:
+    index: 4                  # west side, heading south: 74 m to a signalised junction
+    require_left_lane: false
+    lane_shift: 0
+
+lane_detection:
+  source: map                 # route lane (ground truth). Vision lanes: --set lane_detection.source=vision
+                              # (the route still steers through junctions, see lane_detection.junction_handover)
+
+route:
+  enabled: true
+  length_m: 800
+  turns: []                   # e.g. [right, left, straight]
+  then: random
+
+traffic:
+  enabled: true
+  vehicles: 30
+  walkers: 20
+
+control:
+  lateral:
+    steer_gain_1pm: 0.16      # measured in junction turns (see default.yaml); without it the car runs wide
+  speed:
+    cruise_kmh: 30            # urban speed limit
+    max_lateral_accel_mps2: 1.8
+    min_curve_speed_kmh: 8
+
+obstacles: []
+
+run:
+  max_time_s: 300

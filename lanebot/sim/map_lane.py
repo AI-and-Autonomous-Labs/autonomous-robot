@@ -110,6 +110,32 @@ class MapLaneReference:
         est.debug["waypoint"] = wp
         return est
 
+    @staticmethod
+    def true_offset(location, wp) -> float:
+        """Lateral distance of `location` from the centre of waypoint `wp` (+ = right), for metrics.
+        Unlike the polynomial fit, it does not bend towards a junction branch further ahead."""
+        r = wp.transform.get_right_vector()
+        c = wp.transform.location
+        return (location.x - c.x) * r.x + (location.y - c.y) * r.y
+
+    def junction_within(self, location, behind_m: float, ahead_m: float) -> bool:
+        """A junction on the straightest road within ahead_m in front of or behind_m behind the car."""
+        wp = self.waypoint(location)
+        if wp is None:
+            return False
+        if wp.is_junction:
+            return True
+        cur, d = wp, 0.0
+        while d < ahead_m:
+            cur = next_straightest(cur, self.step)
+            d += self.step
+            if cur is None:
+                break
+            if cur.is_junction:
+                return True
+        prev = wp.previous(behind_m) if behind_m > 0 else []
+        return bool(prev) and prev[0].is_junction
+
     def left_lane_available(self, location) -> bool:
         """Same-direction driving lane to the left, and no junction coming up soon."""
         wp = self.waypoint(location)

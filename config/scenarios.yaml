@@ -12,6 +12,18 @@
 #   must_visit_state: AVOIDING    state that must occur at least once
 #   lap_completed: true
 #   min_distance_m: 300
+# City criteria:
+#   must_visit_states: [STOP_AT_LIGHT]     every one of these states occurs
+#   must_not_visit_states: [STOPPED]       none of these states occurs
+#   max_red_light_violations: 0            bumper > 1.5 m past a stop line while that light is red
+#   min_light_stops: 1                     times the car stood still at a red / yellow light
+#   light_stop_gap_range_m: [0, 3]         bumper -> stop line at the first stop at a light
+#   min_follow_time_s: 10                  time in FOLLOW_VEHICLE
+#   min_lead_gap_m: 2.0                    true bumper gap to any road user ahead never below this
+#   route_completed: true
+#   final_state_in: [FOLLOW_LANE, FOLLOW_VEHICLE]
+#
+# A scenario may name a `config:` file (e.g. config/city.yaml) merged before its overrides.
 
 scenarios:
   - name: S01_lane_keep_straight
@@ -22,19 +34,34 @@ scenarios:
     criteria: {no_collision: true, max_lane_error_m: 0.5, max_lane_invasions: 0, min_distance_m: 300}
 
   - name: S02_full_lap
-    description: One full lap of the Town04 highway loop (straights + curves).
+    description: One full lap (3.0 km) of the Town04_Opt highway loop (straights + curves).
     max_time_s: 900
     stop_after_lap: true
     overrides:
+      # the spawn lane (rightmost, -4) turns into an off-ramp at the south-east interchange;
+      # lane keeping has no route choice, so the lap starts one lane further left (lane -3)
+      vehicle: {spawn: {lane_shift: 1}}
       obstacles: []
     criteria: {no_collision: true, max_lane_error_m: 0.6, max_lane_invasions: 0, lap_completed: true}
+
+  - name: S02b_full_lap_red_light
+    description: S02, but the loop's traffic light is forced red, so the car stands on the stop line and the
+      camera restarts looking at the junction (the case that broke S02 once lights were obeyed).
+    max_time_s: 900
+    stop_after_lap: true
+    overrides:
+      vehicle: {spawn: {lane_shift: 1}}
+      obstacles: []
+      traffic_lights: {override: {state: Red, hold_s: 20, then: Green, from: seen}}
+    criteria: {no_collision: true, max_lane_error_m: 0.6, max_lane_invasions: 0, lap_completed: true,
+               min_light_stops: 1, max_red_light_violations: 0}
 
   - name: S03_stop_car_30kmh
     description: Parked car in the ego lane 70 m ahead, cruise 30 km/h.
     max_time_s: 40
     overrides:
       control: {speed: {cruise_kmh: 30}}
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 70, lane: ego}]
+      obstacles: [{blueprint: vehicle.mini.cooper, distance_m: 70, lane: ego}]
     criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [1.0, 6.0]}
 
   - name: S04_stop_car_40kmh
@@ -42,7 +69,7 @@ scenarios:
     max_time_s: 45
     overrides:
       control: {speed: {cruise_kmh: 40}}
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 100, lane: ego}]
+      obstacles: [{blueprint: vehicle.mini.cooper, distance_m: 100, lane: ego}]
     criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [1.0, 6.0]}
 
   - name: S05_stop_small_obstacle
@@ -64,14 +91,14 @@ scenarios:
     description: Car parked in the LEFT lane - must be ignored (no stop).
     max_time_s: 35
     overrides:
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 60, lane: left}]
+      obstacles: [{blueprint: vehicle.mini.cooper, distance_m: 60, lane: left}]
     criteria: {no_collision: true, must_not_stop: true, min_distance_m: 150}
 
   - name: S08_obstacle_close_start
     description: Obstacle only 25 m ahead of the start (short reaction distance).
     max_time_s: 30
     overrides:
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 25, lane: ego}]
+      obstacles: [{blueprint: vehicle.mini.cooper, distance_m: 25, lane: ego}]
     criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [0.8, 6.0]}
 
   - name: S09_wet_weather_stop
@@ -79,7 +106,7 @@ scenarios:
     max_time_s: 45
     overrides:
       carla: {weather: WetCloudyNoon}
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 70, lane: ego}]
+      obstacles: [{blueprint: vehicle.mini.cooper, distance_m: 70, lane: ego}]
     criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [1.0, 6.0]}
 
   - name: S10_baseline_map_lanes
@@ -87,7 +114,7 @@ scenarios:
     max_time_s: 40
     overrides:
       lane_detection: {source: map}
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 70, lane: ego}]
+      obstacles: [{blueprint: vehicle.mini.cooper, distance_m: 70, lane: ego}]
     criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [1.0, 6.0], max_lane_error_m: 0.3}
 
   - name: S11_avoid_obstacle
@@ -95,5 +122,91 @@ scenarios:
     max_time_s: 70
     overrides:
       avoidance: {enabled: true}
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 70, lane: ego}]
+      obstacles: [{blueprint: vehicle.mini.cooper, distance_m: 70, lane: ego}]
     criteria: {no_collision: true, must_visit_state: AVOIDING, final_state: FOLLOW_LANE, min_distance_m: 150}
+
+  # ------------------------------------------------------------------ city driving
+  # S12-S14: scripted road users on the Town04 straight (repeatable, no traffic lights there)
+  - name: S12_follow_lead_car
+    description: Slower car (18 km/h) 35 m ahead in the ego lane - follow it at a time gap, never stop.
+    max_time_s: 45
+    overrides:
+      obstacles: []
+      scripted_actors:
+        - {kind: lead, blueprint: vehicle.mini.cooper, distance_m: 35, profile: [[0, 5.0], [100, 5.0]]}
+    criteria: {no_collision: true, must_visit_states: [FOLLOW_VEHICLE], must_not_visit_states: [STOPPED],
+               min_follow_time_s: 20, min_lead_gap_m: 5.0, max_lane_invasions: 0}
+
+  - name: S13_stop_and_go_lead
+    description: Lead car brakes to a stop, waits 9 s, drives off - stop behind it and follow again.
+    max_time_s: 55
+    overrides:
+      obstacles: []
+      scripted_actors:
+        - {kind: lead, blueprint: vehicle.mini.cooper, distance_m: 35,
+           profile: [[0, 5.0], [15, 5.0], [17.5, 0.0], [27, 0.0], [30, 5.0], [100, 5.0]]}
+    criteria: {no_collision: true, must_visit_states: [FOLLOW_VEHICLE, STOPPED], final_state: FOLLOW_VEHICLE,
+               min_lead_gap_m: 2.0, min_distance_m: 200}
+
+  - name: S14_pedestrian_crossing
+    description: Pedestrian crosses the ego lane 90 m ahead - brake, wait until clear, drive on.
+    max_time_s: 50
+    overrides:
+      obstacles: []
+      scripted_actors:
+        - {kind: crossing, blueprint: walker.pedestrian.0015, distance_m: 90, start_offset_m: -6.0,
+           end_offset_m: 6.0, speed_mps: 1.4, trigger_distance_m: 50}
+    criteria: {no_collision: true, must_visit_states: [BRAKING], final_state: FOLLOW_LANE, min_distance_m: 200}
+
+  # S15-S18: Town10HD city (config/city.yaml): planned route through junctions, traffic lights
+  - name: S15_red_light_stop
+    description: First light on the route held red for 25 s - stop at the stop line, go on green.
+    config: config/city.yaml
+    max_time_s: 70
+    overrides:
+      traffic: {enabled: false}
+      route: {length_m: 160, turns: [straight]}
+      traffic_lights: {override: {state: Red, hold_s: 25, then: Green}}
+    criteria: {no_collision: true, must_visit_states: [STOP_AT_LIGHT], min_light_stops: 1,
+               light_stop_gap_range_m: [0.0, 3.0], max_red_light_violations: 0, route_completed: true,
+               max_lane_invasions: 0}
+
+  - name: S16_green_light_pass
+    description: First light on the route held green - drive through the junction without stopping.
+    config: config/city.yaml
+    max_time_s: 40
+    overrides:
+      traffic: {enabled: false}
+      route: {length_m: 120, turns: [right]}
+      traffic_lights: {override: {state: Green, hold_s: 100, then: Green}}
+    criteria: {no_collision: true, must_not_visit_states: [STOP_AT_LIGHT, STOPPED, SAFE_STOP],
+               max_red_light_violations: 0, route_completed: true, max_lane_error_m: 0.5, max_lane_invasions: 0}
+
+  - name: S17_city_traffic
+    description: 4 min through Town10HD with 30 NPC cars + 20 pedestrians, random route, lights cycling.
+    config: config/city.yaml
+    max_time_s: 240
+    overrides:
+      route: {length_m: 800}
+    criteria: {no_collision: true, max_red_light_violations: 0, min_distance_m: 300, min_light_stops: 1,
+               max_lane_error_m: 0.6, max_lane_invasions: 0, min_lead_gap_m: 1.5}
+
+  - name: S18_city_traffic_vision
+    description: S17 with camera lane detection (the route only steers inside junctions).
+    config: config/city.yaml
+    max_time_s: 240
+    overrides:
+      route: {length_m: 800}
+      lane_detection: {source: vision}
+    criteria: {no_collision: true, max_red_light_violations: 0, min_distance_m: 300, max_lane_error_m: 0.8,
+               min_lead_gap_m: 1.5}
+
+  - name: S19_city_left_turns
+    description: Town10HD with traffic. From the right lane the route turns right, then left twice; the left
+      turn needs a lane change before the junction, started only when the left lane is clear.
+    config: config/city.yaml
+    max_time_s: 150
+    overrides:
+      route: {length_m: 450, turns: [right, left, left], then: straight}
+    criteria: {no_collision: true, max_red_light_violations: 0, route_completed: true, min_lane_changes: 1,
+               route_turns_include: [left], max_lane_error_m: 0.6, max_lane_invasions: 0, min_lead_gap_m: 1.5}

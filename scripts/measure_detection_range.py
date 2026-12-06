@@ -28,7 +28,7 @@ log = logging.getLogger("range")
 
 def main():
     p = base_parser(__doc__)
-    p.add_argument("--blueprint", default="vehicle.audi.a2")
+    p.add_argument("--blueprint", default="vehicle.mini.cooper")
     p.add_argument("--lane", default="ego", choices=["ego", "left", "right"])
     p.add_argument("--min", type=float, default=5)
     p.add_argument("--max", type=float, default=60)

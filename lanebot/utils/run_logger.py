@@ -21,6 +21,7 @@ COLUMNS = [
     "obstacle", "obstacle_dist_m", "obstacle_raw", "obstacle_points", "gt_gap_m",
     "throttle", "steer", "brake", "emergency", "collisions", "lane_invasions",
     "x", "y", "yaw_deg", "distance_m",
+    "lead_speed_mps", "light_state", "light_dist_m", "route_s_m", "in_junction", "true_lead_gap_m", "lane_change",
 ]
 
 

@@ -6,7 +6,8 @@ World: a straight two-lane road along +x (left-handed, like CARLA: y = right).
 Painted lines at y = +1.75 (solid), -1.75 (dashed) and -5.25 (solid).
 The car is a kinematic bicycle; the camera image is ray-cast from the car
 pose and the LiDAR returns road points plus the front faces of obstacles.
-Only the API used by lanebot/sim is implemented.
+Optional traffic lights have a stop line across the ego lane at a given x and
+a fixed timetable of states. Only the API used by lanebot/sim is implemented.
 """
 from __future__ import annotations
 
@@ -23,8 +24,9 @@ from synthetic import RoadRenderer  # noqa: E402
 
 LANE_W = 3.5
 ROAD_LEN = 3000.0
-EXTENTS = {"vehicle.tesla.model3": (2.4, 0.95, 0.75), "vehicle.audi.a2": (1.85, 0.9, 0.78),
-           "static.prop.trafficcone01": (0.2, 0.2, 0.35), "static.prop.streetbarrier": (0.6, 0.2, 0.5)}
+EXTENTS = {"vehicle.tesla.model3": (2.4, 0.95, 0.75), "vehicle.audi.a2": (1.85, 0.9, 0.78), "vehicle.mini.cooper": (1.9, 0.9, 0.75),
+           "static.prop.trafficcone01": (0.2, 0.2, 0.35), "static.prop.streetbarrier": (0.6, 0.2, 0.5),
+           "walker.pedestrian.0001": (0.25, 0.25, 0.9)}
 
 
 # --------------------------------------------------------------- basic types
@@ -73,6 +75,14 @@ class VehicleControl:
 class LaneType:
     Driving = "Driving"
     Sidewalk = "Sidewalk"
+
+
+class TrafficLightState:
+    Red = "Red"
+    Yellow = "Yellow"
+    Green = "Green"
+    Off = "Off"
+    Unknown = "Unknown"
 
 
 class WeatherParameters:
@@ -167,6 +177,13 @@ class Actor:
     def get_location(self):
         return self.tf.location
 
+    def set_transform(self, tf):
+        self.tf = Transform(Location(tf.location.x, tf.location.y, tf.location.z),
+                            Rotation(tf.rotation.pitch, tf.rotation.yaw, tf.rotation.roll))
+
+    def set_simulate_physics(self, on):
+        pass
+
     def listen(self, cb):
         self.callback, self.is_listening = cb, True
 
@@ -218,6 +235,43 @@ class Sensor(Actor):
     pass
 
 
+class TrafficLight:
+    """Stop line across the ego lane at x = stop_x; state from `schedule` [(t_from, state), ...]."""
+    _next_id = 1000
+
+    def __init__(self, world, stop_x, schedule):
+        self.world, self.stop_x, self.schedule = world, float(stop_x), list(schedule)
+        self.id = TrafficLight._next_id
+        TrafficLight._next_id += 1
+        self.type_id = "traffic.traffic_light"
+        self.frozen_state = None
+
+    def get_stop_waypoints(self):
+        return [Waypoint(self.stop_x, -2)]
+
+    def get_state(self):
+        if self.frozen_state is not None:
+            return self.frozen_state
+        st = self.schedule[0][1]
+        for t, state in self.schedule:
+            if self.world.elapsed >= t:
+                st = state
+        return st
+
+    def set_state(self, state):
+        self.frozen_state = state
+
+    def freeze(self, on):
+        if not on:
+            self.frozen_state = None
+
+
+class ActorList(list):
+    def filter(self, pattern):
+        prefix = pattern.rstrip("*")
+        return ActorList(a for a in self if getattr(a, "type_id", "").startswith(prefix))
+
+
 # ------------------------------------------------------------------- world
 class Settings:
     def __init__(self):
@@ -238,6 +292,10 @@ class World:
         self._ego = None
         self._lane_side = {}
         self.collisions = 0
+        self.traffic_lights = [TrafficLight(self, x, sched) for x, sched in Client.lights]
+
+    def get_actors(self, ids=None):
+        return ActorList(self.actors + self.traffic_lights)
 
     def get_map(self):
         return self.map
@@ -386,6 +444,7 @@ class World:
 class Client:
     instances = []
     map_kwargs = {}
+    lights = []
 
     def __init__(self, host="localhost", port=2000, worker_threads=0):
         self.world = World(Map(**Client.map_kwargs))
@@ -405,8 +464,10 @@ class Client:
             actor.destroy()
 
 
-def install(spawn_y=0.0, spawn_yaw=0.0):
-    """Register this module as `carla` and set the ego start pose."""
+def install(spawn_y=0.0, spawn_yaw=0.0, lights=None):
+    """Register this module as `carla` and set the ego start pose.
+    lights: [(stop_x, [(t_from, "Red"), (t_green, "Green"), ...]), ...]"""
     Client.map_kwargs = {"spawn_y": spawn_y, "spawn_yaw": spawn_yaw}
+    Client.lights = list(lights or [])
     Client.instances.clear()
     sys.modules["carla"] = sys.modules[__name__]

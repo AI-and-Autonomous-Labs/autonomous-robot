@@ -11,58 +11,56 @@ from lanebot.sim.map_lane import next_straightest
 
 log = logging.getLogger(__name__)
 
-# Map loads and the first frames of new cameras (shader compilation on CARLA 1.0 / UE5)
-# can take minutes. Normal calls use carla.timeout_s from the config; these slow
-# operations temporarily raise the client timeout to this value (used here and in
-# sensors.py), then set it back.
-SLOW_OP_TIMEOUT_S = 180.0
-
-# CARLA 0.9.x blueprint ids -> their CARLA 1.0 replacement. Configs keep the old
-# ids; find_blueprint() uses the replacement only when the old id is missing.
+# CARLA 1.0 (Unreal Engine 5) renamed or dropped some 0.9.x blueprints. Old
+# configs keep working: a missing id falls back to the closest 1.0 equivalent.
 BLUEPRINT_ALIASES = {
-    "vehicle.audi.a2": "vehicle.mini.cooper",
-    "vehicle.carlamotors.carlacola": "vehicle.carlacola.actors",
-    "static.prop.box01": "static.prop.creasedbox01",
-    "static.prop.box02": "static.prop.creasedbox01",
+    "vehicle.audi.a2": "vehicle.mini.cooper",                    # small hatchback, ~3.8 m
+    "vehicle.carlamotors.carlacola": "vehicle.carlacola.actors",  # box truck
+    "vehicle.audi.tt": "vehicle.ue4.audi.tt",
+    "vehicle.lincoln.mkz_2017": "vehicle.lincoln.mkz",
+    "vehicle.mercedes.sprinter": "vehicle.sprinter.mercedes",
     "static.prop.box03": "static.prop.creasedbox01",
 }
 
+# Map loads and first-use shader compilation on UE5 can take far longer than a tick.
+SLOW_OP_TIMEOUT_S = 180.0
 
-def find_blueprint(world, blueprint_id: str):
-    """Return the blueprint for blueprint_id on any CARLA version (SCRUM-23/25).
 
-    Order: the exact id -> its BLUEPRINT_ALIASES replacement -> any blueprint of
-    the same kind (a four-wheeled vehicle, or a static prop), with a warning.
-    Raises ValueError if nothing fits.
-    """
+def find_blueprint(world, bp_id: str):
+    """blueprint_library.find() with a fallback for ids renamed in CARLA 1.0."""
     lib = world.get_blueprint_library()
-    candidates = [blueprint_id]
-    if blueprint_id in BLUEPRINT_ALIASES:
-        candidates.append(BLUEPRINT_ALIASES[blueprint_id])
-    for bid in candidates:
-        try:
-            bp = lib.find(bid)
-        except (IndexError, RuntimeError, ValueError):
-            continue
-        if bp is not None:
-            if bid != blueprint_id:
-                log.info("blueprint %s not available, using %s", blueprint_id, bid)
-            return bp
+    try:
+        return lib.find(bp_id)
+    except (IndexError, RuntimeError, KeyError):
+        alt = BLUEPRINT_ALIASES.get(bp_id)
+        if alt is None and bp_id.startswith("walker.pedestrian."):
+            walkers = sorted(b.id for b in lib.filter("walker.pedestrian.*"))   # 1.0 numbers start at 0015
+            alt = walkers[0] if walkers else None
+        if alt is None:
+            raise RuntimeError(f"blueprint {bp_id!r} does not exist on this CARLA server")
+        log.warning("blueprint %s does not exist in this CARLA version - using %s", bp_id, alt)
+        return lib.find(alt)
 
-    kind = blueprint_id.split(".", 1)[0]               # "vehicle" or "static"
-    pool = sorted(lib.filter(f"{kind}.*"), key=lambda b: b.id)
-    if kind == "vehicle":
-        def four_wheels(b):
-            try:
-                return b.get_attribute("number_of_wheels").as_int() == 4
-            except Exception:
-                return True
-        pool = [b for b in pool if four_wheels(b)] or pool
-    if not pool:
-        raise ValueError(f"blueprint {blueprint_id!r} not found and no {kind}.* blueprint available")
-    log.warning("blueprint %s not available on this CARLA version, using %s instead "
-                "(set the blueprint id in the config to choose another)", blueprint_id, pool[0].id)
-    return pool[0]
+
+def _base_map_name(name: str) -> str:
+    name = name.split("/")[-1]
+    return name[:-4] if name.endswith("_Opt") else name
+
+
+def resolve_map_name(client, wanted: str) -> str:
+    """CARLA 1.0 ships the classic towns only as layered maps: 'Town04' -> 'Town04_Opt'."""
+    try:
+        available = {m.split("/")[-1] for m in client.get_available_maps()}
+    except Exception:
+        return wanted
+    if wanted in available:
+        return wanted
+    for cand in (wanted + "_Opt", _base_map_name(wanted)):
+        if cand in available:
+            log.info("map %s is called %s on this CARLA server", wanted, cand)
+            return cand
+    raise RuntimeError(f"map {wanted!r} is not available. Available: {sorted(available)}. "
+                       "Town01-07 and Town11/13 need the AdditionalMaps content pack on CARLA 1.0.")
 
 
 class CarlaWorld:
@@ -85,13 +83,13 @@ class CarlaWorld:
     def connect(self):
         c = self.cfg["carla"]
         world = self.client.get_world()
-        if c.get("reload_map") or not world.get_map().name.split("/")[-1].startswith(c["map"]):
-            log.info("loading map %s (can take a few minutes)", c["map"])
-            self.client.set_timeout(SLOW_OP_TIMEOUT_S)
-            try:
-                world = self.client.load_world(c["map"])
-            finally:
-                self.client.set_timeout(float(c["timeout_s"]))
+        self._check_version()
+        if c.get("reload_map") or _base_map_name(world.get_map().name) != _base_map_name(c["map"]):
+            name = resolve_map_name(self.client, c["map"])
+            log.info("loading map %s (this can take a while on the first load)", name)
+            self.client.set_timeout(max(float(c["timeout_s"]), SLOW_OP_TIMEOUT_S))
+            world = self.client.load_world(name)
+            self.client.set_timeout(float(c["timeout_s"]))
         self.world = world
         self.map = world.get_map()
         self.original_settings = world.get_settings()
@@ -106,7 +104,29 @@ class CarlaWorld:
         world.tick()
         return self
 
+    def _check_version(self):
+        try:
+            client_v, server_v = self.client.get_client_version(), self.client.get_server_version()
+        except Exception:
+            return
+        log.info("CARLA client %s / server %s", client_v, server_v)
+        if client_v.split("-")[0] != server_v.split("-")[0]:
+            log.warning("client and server versions differ - install the wheel shipped with the server "
+                        "(PythonAPI/carla/dist) into this venv")
+
+    def warmup(self, ticks: int = 10):
+        """Tick with a long timeout: the first frames of new sensors compile shaders on UE5."""
+        self.client.set_timeout(max(float(self.cfg["carla"]["timeout_s"]), SLOW_OP_TIMEOUT_S))
+        try:
+            for _ in range(ticks):
+                self.world.tick()
+        finally:
+            self.client.set_timeout(float(self.cfg["carla"]["timeout_s"]))
+
     def spawn_ego(self, spawn_index=None):
+        from lanebot.sim.traffic import RUN_ROLES, remove_stale_npcs
+        if remove_stale_npcs(self.client, self.world, RUN_ROLES):
+            self.world.tick()                    # let the destroyed actors leave the world before spawning
         v = self.cfg["vehicle"]
         bp = find_blueprint(self.world, v["blueprint"])
         if bp.has_attribute("role_name"):
@@ -117,6 +137,16 @@ class CarlaWorld:
             idx = choose_spawn_point(self.map, spawn_points, v["spawn"]["min_clear_road_m"],
                                      v["spawn"]["require_left_lane"], self.carla)
         tf = spawn_points[int(idx)]
+        shift = int(v["spawn"].get("lane_shift", 0) or 0)
+        if shift > 0:                       # start N same-direction lanes further left
+            wp = self.map.get_waypoint(tf.location, project_to_road=True, lane_type=self.carla.LaneType.Driving)
+            for _ in range(shift):
+                left = wp.get_left_lane()
+                if left is None or left.lane_type != self.carla.LaneType.Driving or left.lane_id * wp.lane_id <= 0:
+                    raise RuntimeError(f"spawn point {idx}: no same-direction lane {shift} to the left")
+                wp = left
+            tf = self.carla.Transform(self.carla.Location(wp.transform.location.x, wp.transform.location.y,
+                                                          tf.location.z), wp.transform.rotation)
         tf.location.z += 0.3
         self.ego = self.world.try_spawn_actor(bp, tf)
         if self.ego is None:
@@ -124,9 +154,8 @@ class CarlaWorld:
         self.actors.append(self.ego)
         self.spawn_transform = tf
         self.spawn_index = int(idx)
-        log.info("ego %s spawned at spawn point %s", v["blueprint"], idx)
-        for _ in range(10):                 # let it settle on the road
-            self.world.tick()
+        log.info("ego %s spawned at spawn point %s", bp.id, idx)
+        self.warmup(10)                     # let it settle on the road
         return self.ego
 
     # ---------------------------------------------------------------- state
