@@ -141,7 +141,7 @@ See [`docs/architecture.md`](docs/architecture.md) for the data flow, interfaces
 | Feature | What it does | Where |
 |---|---|---|
 | Traffic | 30 NPC cars on the Traffic Manager (synchronous, seeded, obey lights) + 20 AI pedestrians | `lanebot/sim/traffic.py`, `traffic:` |
-| Route | turn decision ~100 m before every junction from all lanes going our way (`route.turns`, then `random`/`straight`/...); a lane change before the junction when the turn needs another lane, started only when that lane is clear; steering follows the route through junction turns | `lanebot/sim/route.py`, `route:` |
+| Route | turn decision ~100 m before every junction from all lanes going our way (`route.turns`, then `route.then`: in the city `turn` = left or right at random, a new route every run with `route.seed: null`); a lane change before the junction when the turn needs another lane, started only when that lane is clear; steering follows the route through junction turns | `lanebot/sim/route.py`, `route:` |
 | Traffic lights | first stop line on the path ahead + the light's state; stop 1 m before the line on red, decide once on yellow, count red-light violations | `lanebot/sim/traffic_lights.py`, `lanebot/planning/traffic_light.py` |
 | Following | lead speed from the LiDAR distance history; adaptive cruise with a 1.5 s time gap, stop behind a stopped car, go when it drives off | `lanebot/planning/following.py`, `following:` |
 | Scripted actors | lead car with a speed profile, pedestrian crossing the lane, for repeatable tests | `lanebot/sim/scripted.py`, `scripted_actors:` |
@@ -150,7 +150,8 @@ New states: `FOLLOW_VEHICLE` and `STOP_AT_LIGHT` (see [`docs/architecture.md`](d
 Scenario S17 tests them; the debug window shows the next light and the lead car's speed.
 
 ```bash
-python scripts/run.py --config config/city.yaml                               # route lanes (ground truth)
+python scripts/run.py --config config/city.yaml                               # new random route every run
+python scripts/run.py --config config/city.yaml --set route.seed=1234         # replay a route (seed from the log)
 python scripts/run.py --config config/city.yaml --set lane_detection.source=vision
 python scripts/run.py --config config/city.yaml --set traffic.vehicles=50 --set traffic.walkers=40
 python scripts/run.py --config config/city.yaml --set "route.turns=[right,straight]" --set route.then=straight

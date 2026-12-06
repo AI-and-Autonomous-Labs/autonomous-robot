@@ -35,7 +35,8 @@ That is the default setup: a parked car 70 m ahead, drive up and stop. Other run
 | Full lap, camera only | `.venv\Scripts\python.exe scripts\run.py --lap --no-obstacles --time 900 --set vehicle.spawn.lane_shift=1` |
 | Full lap with the map fallback | the full-lap command plus `--set lane_detection.map_bridge.enabled=true` |
 | Steer on map data instead of the camera | add `--lane-source map` |
-| City: Town10HD, 30 cars, 20 pedestrians, traffic lights | `.venv\Scripts\python.exe scripts\run.py --config config\city.yaml` |
+| City: Town10HD, 30 cars, 20 pedestrians, traffic lights, random left/right turns with lane changes (new route every run) | `.venv\Scripts\python.exe scripts\run.py --config config\city.yaml` |
+| City, replay a route | the city command plus `--set route.seed=N` (N from the `route:` log line or `summary.yaml`) |
 | City with camera lanes | the city command plus `--set lane_detection.source=vision` |
 | City, more traffic, chosen turns | the city command plus `--set traffic.vehicles=50 --set "route.turns=[right,left,left]"` (left turns change lanes first) |
 

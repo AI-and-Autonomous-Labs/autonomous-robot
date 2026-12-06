@@ -94,7 +94,10 @@ limits (cruise, obstacle or lead vehicle, stop line), so the state only labels t
 
 * **Route** (`sim/route.py`): planned from the spawn point through the road graph. About `lookahead_m`
   (100 m) before each junction the planner picks the turn (`route.turns`, then `route.then`) from what the car's
-  lane and its same-direction neighbours offer; if the turn needs the neighbour lane, the route gets a
+  lane and its same-direction neighbours offer (`then: turn`, the city default: left or right at random, straight
+  only where neither exists, preferring a turn not yet taken at that junction so the route does not circle a
+  block; a lane that only goes straight on counts its neighbour's junction as a decision point; `route.seed:
+  null` gives a new route every run). If the turn needs the neighbour lane, the route gets a
   lane-change section on that lane (a 20 m change, done 10 m before the junction, only where the markings allow
   it). `LaneChangeExecutor` starts the change when the target lane is clear (LiDAR ahead, simulator positions
   beside and behind); until then the car stays in its lane and, at the latest start point, waits. With `route.enabled` the ground-truth lane is the route lane, so

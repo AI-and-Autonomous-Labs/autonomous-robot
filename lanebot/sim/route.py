@@ -135,7 +135,12 @@ class RoutePlanner:
         self.length = float(cfg.get("length_m", 1500.0))
         self.turns = [str(t).lower() for t in (cfg.get("turns") or [])]
         self.then = str(cfg.get("then", "random")).lower()
-        self.rng = random.Random(seed)
+        # route.seed: a number = the same route every run; null = a new random route every run (the seed
+        # is logged so a run can be replayed); missing = the seed passed in (carla.seed)
+        if "seed" in cfg:
+            seed = cfg["seed"] if cfg["seed"] is not None else random.SystemRandom().randrange(1_000_000)
+        self.seed = int(seed)
+        self.rng = random.Random(self.seed)
         self.lane_changes = bool(cfg.get("lane_changes", True))
         self.lookahead = float(cfg.get("lookahead_m", 100.0))
         self.lc_len = float(cfg.get("lane_change_m", 20.0))
@@ -145,7 +150,7 @@ class RoutePlanner:
     # ------------------------------------------------------------ decision
     def _decide(self, cur, turns):
         """Choose the next junction's turn: (choice, side to change to or None, branch info), or None."""
-        here = _branch_ahead(cur, self.step, self.lookahead)
+        here = _branch_ahead(cur, self.step, self.lookahead) or self._through_lane(cur)
         if here is None:
             return None
         dist, _, opts = here
@@ -161,6 +166,15 @@ class RoutePlanner:
         wanted = turns[0] if turns else self.then
         if wanted == "random":
             choice = self.rng.choice(union)
+        elif wanted == "turn":                      # left or right at random; straight only if neither exists
+            sides = [d for d in union if d in ("left", "right")] or union
+            # prefer a turn not yet taken at this junction, so the route does not circle the same block
+            exits = {}
+            for b in lanes.values():
+                for d, w in b[2].items():
+                    exits.setdefault(d, (w.road_id, w.lane_id))
+            fresh = [d for d in sides if exits[d] not in self._taken]
+            choice = self.rng.choice(fresh or sides)
         elif wanted in union:
             choice = wanted
             if turns:
@@ -176,6 +190,29 @@ class RoutePlanner:
         side = next(k for k in ("left", "right") if k in lanes and choice in lanes[k][2])
         return choice, side, here
 
+    def _through_lane(self, cur):
+        """The lane only goes straight on, but a same-direction neighbour branches within lookahead_m:
+        treat its junction as a decision point (its turns need a lane change). Returns the own lane as
+        (distance, waypoints walked, {"straight": last wp}), or None."""
+        if not self.lane_changes:
+            return None
+        best = None
+        for side in ("left", "right"):
+            n = _same_dir_neighbour(cur, side)
+            b = _branch_ahead(n, self.step, self.lookahead) if n is not None else None
+            if b is not None and b[0] >= self.lc_len + self.margin + 2 * self.step and (best is None or b[0] < best):
+                best = b[0]
+        if best is None:
+            return None
+        path, w = [], cur
+        for _ in range(int(best / self.step)):
+            nxt = w.next(self.step)
+            if len(nxt) != 1:
+                return None
+            w = nxt[0]
+            path.append(w)
+        return best, path, {"straight": w}
+
     # --------------------------------------------------------------- build
     def build(self, start_wp) -> "Route":
         wps, lat = [start_wp], [0.0]
@@ -183,12 +220,17 @@ class RoutePlanner:
         cur, travelled = start_wp, 0.0
         turns = list(self.turns)
         decisions = []
+        self._taken = set()                # junction connectors already driven (road, lane)
         planned = None                     # turn chosen for the next junction
+        planned_until = 0.0                # ... forgotten once the car is past that junction
         while travelled < self.length:
+            if planned is not None and travelled > planned_until:
+                planned = None             # decided for a junction this lane drove straight through
             if planned is None and not cur.is_junction:
                 dec = self._decide(cur, turns)
                 if dec is not None:
                     planned, side, (dist, src_path, opts) = dec
+                    planned_until = travelled + dist + 10.0
                     if side is not None:
                         lc = self._lane_change(side, src_path, dist, len(wps))
                         if lc is None:              # no room / markings forbid it: take what this lane offers
@@ -215,6 +257,7 @@ class RoutePlanner:
                     log.info("route: planned %s not offered at %.0f m (%s)", planned, travelled, sorted(options))
                 choice = planned if planned in options else self.rng.choice(sorted(options))
                 cur = options[choice]
+                self._taken.add((cur.road_id, cur.lane_id))
                 decisions.append((round(travelled), choice, sorted(options)))
                 planned = None
             else:
@@ -223,9 +266,11 @@ class RoutePlanner:
             lat.append(0.0)
             travelled += self.step
         route = Route(wps, lat, changes)
-        log.info("route: %.0f m, %d junction decisions %s, %d lane change(s)", route.length,
-                 len(decisions), [d[1] for d in decisions], len(changes))
+        log.info("route: %.0f m, %d junction decisions %s, %d lane change(s), seed %d "
+                 "(replay with --set route.seed=%d)", route.length, len(decisions),
+                 [d[1] for d in decisions], len(changes), self.seed, self.seed)
         route.decisions = decisions
+        route.seed = self.seed
         return route
 
     def _lane_change(self, side, src_path, dist, i_base):

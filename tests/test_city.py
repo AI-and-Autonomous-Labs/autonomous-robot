@@ -347,6 +347,16 @@ class _LWP:
         return _LWP(self.x, -2, self.change) if self.lane_id == -1 else None
 
 
+class _ThroughLWP(_LWP):
+    """As _LWP, but the right lane only goes straight on through the junction at x=100."""
+
+    def next(self, d):
+        nx = self.x + d
+        if nx < 100:
+            return [_ThroughLWP(nx, self.lane_id, self.change)]
+        return [_WP(nx, self.y, 0.0, "j_straight", True)]
+
+
 class _Safety:
     def approach_speed(self, d, margin=None):
         return math.sqrt(2 * 2.0 * max(d - (margin or 0.0), 0.0))
@@ -369,6 +379,31 @@ class TestLaneChangePlanning(unittest.TestCase):
         self.assertLess(float(np.abs(r.kappa[max(c.i0 - 3, 0):c.i_end]).max()), 0.06)   # no heading spike at the section start
         self.assertAlmostEqual(r.xy[c.i0, 1], 3.5, places=3)         # drives in its own lane until it starts
         self.assertLess(r.xy[-1, 1], -20.0)                          # then turns left
+
+    def test_turn_mode_never_goes_straight_and_changes_lanes_for_left(self):
+        seen = set()
+        for seed in range(12):
+            r = RoutePlanner({"length_m": 160, "step_m": 1.0, "then": "turn", "seed": seed}).build(_LWP(0.0, -2, "Both"))
+            choice = r.decisions[0][1]
+            self.assertIn(choice, ("left", "right"))
+            self.assertEqual(len(r.changes), 1 if choice == "left" else 0)
+            seen.add(choice)
+        self.assertEqual(seen, {"left", "right"})
+
+    def test_turn_mode_leaves_a_straight_only_lane(self):
+        for seed in range(4):
+            r = RoutePlanner({"length_m": 160, "step_m": 1.0, "then": "turn", "seed": seed}).build(_ThroughLWP(0.0, -2))
+            self.assertEqual([d[1] for d in r.decisions], ["left"])         # the neighbour's turn, via a change
+            self.assertEqual(len(r.changes), 1)
+            self.assertEqual(r.changes[0].side, "left")
+        r = RoutePlanner({"length_m": 160, "step_m": 1.0, "then": "turn", "lane_changes": False}).build(_ThroughLWP(0.0, -2))
+        self.assertEqual((r.decisions, r.changes), ([], []))                  # no changes: straight through
+
+    def test_route_seed_null_draws_a_new_seed(self):
+        seeds = {RoutePlanner({"seed": None}).seed for _ in range(5)}
+        self.assertGreater(len(seeds), 1)
+        self.assertEqual(RoutePlanner({"seed": 7}, seed=42).seed, 7)
+        self.assertEqual(RoutePlanner({}, seed=42).seed, 42)
 
     def test_right_turn_needs_no_change(self):
         r = self.plan(["right"])

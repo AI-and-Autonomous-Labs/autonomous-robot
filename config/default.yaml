@@ -207,8 +207,10 @@ route:                        # city driving: planned route through junctions (l
   length_m: 1500
   step_m: 1.0
   turns: []                   # e.g. [right, left, straight]: used at the junctions in this order ...
-  then: random                # ... then: random | straight | left | right (a turn that no lane offers at a
+  then: random                # ... then: random | turn | straight | left | right (turn = left or right at
+                              # random, straight only where neither exists; a turn that no lane offers at a
                               # junction is kept for the next one)
+  seed: 42                    # route choices: a number = the same route every run, null = new route every run
   lane_changes: true          # change to the neighbouring lane before a junction when the turn needs it
   lookahead_m: 100.0          # choose the turn this far before the junction
   lane_change_m: 20.0         # length of the lane change

@@ -27,10 +27,13 @@
 
 scenarios:
   - name: S17_city_traffic
-    description: 4 min through Town10HD with 30 NPC cars + 20 pedestrians, random route, lights cycling.
+    description: 4 min through Town10HD with 30 NPC cars + 20 pedestrians and lights cycling. A new random
+      route every run (left or right at each junction, lane changes where the turn needs another lane);
+      its seed is in summary.yaml (replay with --set route.seed=N).
     config: config/city.yaml
     max_time_s: 240
     overrides:
       route: {length_m: 800}
     criteria: {no_collision: true, max_red_light_violations: 0, min_distance_m: 300, min_light_stops: 1,
-               max_lane_error_m: 0.6, max_lane_invasions: 0, min_lead_gap_m: 1.5}
+               max_lane_error_m: 0.6, max_lane_invasions: 0, min_lead_gap_m: 1.5, min_lane_changes: 1,
+               route_turns_include: [left, right]}

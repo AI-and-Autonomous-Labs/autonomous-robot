@@ -22,13 +22,14 @@ Results go to `runs/scenarios-<time>/results.md`, a table ready to paste into Ji
 
 | ID | What | Speed | Obstacle | Pass criteria |
 |---|---|---|---|---|
-| S17 | City traffic, map/route lanes (Town10HD) | 30 km/h | 30 NPC cars, 20 pedestrians, lights cycling | no collision, 0 red-light violations, ≥ 300 m, ≥ 1 light stop, max offset ≤ 0.6 m, 0 lane invasions |
+| S17 | City traffic on a random route, map/route lanes (Town10HD) | 30 km/h | 30 NPC cars, 20 pedestrians, lights cycling | no collision, 0 red-light violations, ≥ 300 m, ≥ 1 light stop, max offset ≤ 0.6 m, 0 lane invasions, ≥ 1 lane change, left and right turns |
 
 "Gap" is the true bumper distance to the road user ahead, from the simulator, not the detector's estimate.
 "Max true offset" is measured against the CARLA map while following the lane (outside junctions).
 "Red-light violation" = the front bumper more than 1.5 m past a stop line while that light is red.
-S17 uses the Traffic Manager with `carla.seed`, so it is repeatable for one server version but sensitive
-to timing. The highway, obstacle and single-light scenarios used during development were retired once the
+S17 drives a new random route every run (left or right at each junction, lane changes where needed); the
+route seed is in `summary.yaml`, and `--set route.seed=N` replays that route. Traffic uses the Traffic
+Manager with `carla.seed`, so it is repeatable for one server version but sensitive to timing. The highway, obstacle and single-light scenarios used during development were retired once the
 city scenario covered them.
 
 ## Reference numbers (from `config/default.yaml`)

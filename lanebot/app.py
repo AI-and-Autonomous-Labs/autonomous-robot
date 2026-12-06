@@ -383,6 +383,7 @@ class LaneBotApp:
             "route_length_m": round(self.route.length, 1) if self.route is not None else None,
             "route_completed": self.route_done,
             "route_turns": [d[1] for d in self.route.decisions] if self.route is not None else [],
+            "route_seed": self.route.seed if self.route is not None else None,
             "lane_changes_planned": len(self.route.changes) if self.route is not None else 0,
             "lane_changes_done": self.lc_exec.started if self.lc_exec is not None else 0,
             "lane_change_wait_s": round(self.lc_exec.waited_s, 1) if self.lc_exec is not None else 0.0,
