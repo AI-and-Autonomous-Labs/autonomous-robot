@@ -1,7 +1,7 @@
 """SCRUM-42: run all test scenarios, check pass criteria, record results.
 
     python scripts/run_scenarios.py                       # all scenarios
-    python scripts/run_scenarios.py --only S03 S07        # name prefixes
+    python scripts/run_scenarios.py --only S17            # name prefixes
     python scripts/run_scenarios.py --repeat 3            # repeat each (flakiness check)
 
 Results: runs/scenarios-<time>/results.csv and results.md (paste the table
@@ -51,6 +51,37 @@ def evaluate(summary: dict, criteria: dict):
         fails.append("lap not completed")
     if "min_distance_m" in c and summary["distance_m"] < c["min_distance_m"]:
         fails.append(f"drove {summary['distance_m']} m < {c['min_distance_m']} m")
+    # ---- city driving
+    for st in c.get("must_visit_states", []):
+        if st not in states_seen:
+            fails.append(f"never entered {st}")
+    for st in c.get("must_not_visit_states", []):
+        if st in states_seen:
+            fails.append(f"entered {st}")
+    if "max_red_light_violations" in c and summary.get("red_light_violations", 0) > c["max_red_light_violations"]:
+        fails.append(f"{summary['red_light_violations']} red-light violation(s)")
+    if "min_light_stops" in c and summary.get("light_stops", 0) < c["min_light_stops"]:
+        fails.append(f"stopped at {summary.get('light_stops', 0)} red light(s), expected >= {c['min_light_stops']}")
+    if "light_stop_gap_range_m" in c:
+        lo, hi = c["light_stop_gap_range_m"]
+        g = summary.get("light_stop_gap_m")
+        if g is None:
+            fails.append("never stood at a light")
+        elif not lo <= g <= hi:
+            fails.append(f"stopped {g} m before the stop line, expected {lo}-{hi} m")
+    if "min_follow_time_s" in c and summary.get("follow_time_s", 0) < c["min_follow_time_s"]:
+        fails.append(f"followed a vehicle for {summary.get('follow_time_s', 0)} s < {c['min_follow_time_s']} s")
+    if "min_lead_gap_m" in c and summary.get("min_lead_gap_m") is not None             and summary["min_lead_gap_m"] < c["min_lead_gap_m"]:
+        fails.append(f"came within {summary['min_lead_gap_m']} m of a road user (min {c['min_lead_gap_m']} m)")
+    if "min_lane_changes" in c and summary.get("lane_changes_done", 0) < c["min_lane_changes"]:
+        fails.append(f"{summary.get('lane_changes_done', 0)} lane change(s), expected >= {c['min_lane_changes']}")
+    for turn in c.get("route_turns_include", []):
+        if turn not in (summary.get("route_turns") or []):
+            fails.append(f"route has no {turn} turn")
+    if c.get("route_completed") and not summary.get("route_completed"):
+        fails.append("route not completed")
+    if "final_state_in" in c and summary["final_state"] not in c["final_state_in"]:
+        fails.append(f"final state {summary['final_state']}, expected one of {c['final_state_in']}")
     return not fails, fails
 
 
@@ -74,7 +105,11 @@ def main():
     results = []
     for sc in scenarios:
         for rep in range(args.repeat):
-            cfg = deep_merge(base, sc.get("overrides", {}))
+            cfg = base
+            if sc.get("config"):                         # e.g. config/city.yaml, merged before the overrides
+                with open(ROOT / sc["config"], encoding="utf-8") as f:
+                    cfg = deep_merge(cfg, yaml.safe_load(f) or {})
+            cfg = deep_merge(cfg, sc.get("overrides", {}))
             cfg["logging"]["dir"] = str(out_dir)
             name = sc["name"] + (f"_r{rep + 1}" if args.repeat > 1 else "")
             log.info("=== %s: %s", name, sc.get("description", ""))
@@ -92,13 +127,20 @@ def main():
                 "stop_gap_m": summary.get("stop_gap_m"), "first_detection_gap_m": summary.get("first_detection_gap_m"),
                 "max_lane_error_m": summary.get("max_lane_error_m"), "rms_lane_error_m": summary.get("rms_lane_error_m"),
                 "collisions": summary.get("collisions"), "lane_invasions": summary.get("lane_invasions"),
+                "red_light_violations": summary.get("red_light_violations"), "light_stops": summary.get("light_stops"),
+                "light_stop_gap_m": summary.get("light_stop_gap_m"), "follow_time_s": summary.get("follow_time_s"),
+                "min_lead_gap_m": summary.get("min_lead_gap_m"), "route_completed": summary.get("route_completed"),
+                "lane_changes": summary.get("lane_changes_done"), "route_turns": summary.get("route_turns"),
+                "collision_with": "; ".join(summary.get("collision_with") or []),
+                "lane_source_share": summary.get("lane_source_share"),
             })
 
     with open(out_dir / "results.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(results[0].keys()))
         w.writeheader()
         w.writerows(results)
-    cols = ["scenario", "result", "stop_gap_m", "max_lane_error_m", "collisions", "reasons"]
+    cols = ["scenario", "result", "distance_m", "stop_gap_m", "max_lane_error_m", "collisions",
+            "red_light_violations", "light_stops", "min_lead_gap_m", "reasons"]
     md = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     md += ["| " + " | ".join("" if r[c] is None else str(r[c]) for c in cols) + " |" for r in results]
     n_pass = sum(r["result"] == "PASS" for r in results)

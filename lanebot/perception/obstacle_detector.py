@@ -8,7 +8,10 @@ the current LaneEstimate. Steps:
      between min_height and max_height above it  -> removes road + overhangs,
   3. keep points inside a corridor around the lane-centre path y(x) from the
      lane estimate (shifted sideways for the "is the left lane free?" check)
-     -> ignores parked cars, walls and objects in other lanes,
+     -> ignores parked cars, walls and objects in other lanes. With a planned
+     route the corridor follows the route points themselves (lane.debug["path_xy"]),
+     so it bends with the road through a junction turn instead of extrapolating
+     the short lane polynomial across the sidewalk,
   4. cluster along x and take the nearest cluster with >= min_points points
      -> removes isolated noise points / rain / single stray returns,
   5. debounce over the last frames (needs debounce_on hits to appear,
@@ -42,6 +45,29 @@ def fit_ground(points: np.ndarray, iters: int = 3, band: float = 0.6, keep: floa
         sel = np.abs(resid) < max(keep, band * 0.5)
         band *= 0.5
     return float(a), float(b)
+
+
+def lateral_to_path(xy: np.ndarray, path: np.ndarray) -> np.ndarray:
+    """Signed lateral distance (+ = right) of each point to a polyline (vehicle frame, ordered along
+    the path). Points beyond either end of the path get +inf (outside any corridor)."""
+    if len(xy) == 0:
+        return np.zeros(0)
+    a, b = path[:-1], path[1:]                          # segments
+    ab = b - a
+    seg_len2 = np.maximum((ab ** 2).sum(1), 1e-9)
+    ap = xy[:, None, :] - a[None, :, :]                 # (N, S, 2)
+    t = (ap * ab[None]).sum(2) / seg_len2[None]
+    tc = np.clip(t, 0.0, 1.0)
+    closest = a[None] + tc[..., None] * ab[None]
+    d2 = ((xy[:, None, :] - closest) ** 2).sum(2)
+    j = np.argmin(d2, axis=1)
+    rows = np.arange(len(xy))
+    tj = t[rows, j]
+    abj, apj = ab[j], ap[rows, j]
+    lat = (apj[:, 1] * abj[:, 0] - apj[:, 0] * abj[:, 1]) / np.sqrt(seg_len2[j])
+    outside = ((j == 0) & (tj < 0)) | ((j == len(ab) - 1) & (tj > 1))
+    lat[outside] = np.inf
+    return lat
 
 
 class LidarObstacleDetector:
@@ -102,11 +128,13 @@ class LidarObstacleDetector:
         h = pts[:, 2] - (a + b * pts[:, 0])
         pts = pts[(h >= c["min_height_m"]) & (h <= c["max_height_m"])]
 
-        if lane is not None and lane.valid:
-            y_c = lane.centre_y(pts[:, 0]) + shift
+        path = lane.debug.get("path_xy") if (lane is not None and lane.valid) else None
+        if path is not None and len(path) >= 2 and shift == 0.0:
+            lat = lateral_to_path(pts[:, :2], path)
+        elif lane is not None and lane.valid:
+            lat = pts[:, 1] - (lane.centre_y(pts[:, 0]) + shift)
         else:
-            y_c = np.full(len(pts), shift)
-        lat = pts[:, 1] - y_c
+            lat = pts[:, 1] - shift
         in_corr = np.abs(lat) <= c["corridor_half_width_m"]
         cand, cand_lat = pts[in_corr], lat[in_corr]
         self.last_debug = {"corridor_points": cand, "ground": (a, b)} if want_debug else None

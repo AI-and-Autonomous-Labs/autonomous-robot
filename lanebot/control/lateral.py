@@ -52,7 +52,11 @@ class LateralController:
         self.last_error = error
         fb = -self.pid.update(error, dt)
         kappa = lane.curvature_1pm + target_curvature
-        ff = c["feedforward_gain"] * math.atan(c["wheelbase_m"] * kappa) / self.max_wheel_angle
+        gain = c.get("steer_gain_1pm")
+        if gain:        # measured: path curvature per unit of steer (includes CARLA's speed-dependent steering curve)
+            ff = c["feedforward_gain"] * kappa / float(gain)
+        else:           # geometry: bicycle model with the wheel angle the vehicle physics reports
+            ff = c["feedforward_gain"] * math.atan(c["wheelbase_m"] * kappa) / self.max_wheel_angle
         lim = self.steer_limit(speed_mps)
         steer = max(-lim, min(lim, fb + ff))
         steer = self._rate_limit(steer, dt)

@@ -28,6 +28,8 @@ import numpy as np
 class DriveState(str, Enum):
     """States of the behaviour state machine (see docs/architecture.md)."""
     FOLLOW_LANE = "FOLLOW_LANE"   # normal lane keeping at cruise speed
+    FOLLOW_VEHICLE = "FOLLOW_VEHICLE"  # moving vehicle ahead: keep a time gap (adaptive cruise)
+    STOP_AT_LIGHT = "STOP_AT_LIGHT"    # red / yellow light ahead: stop at the stop line, go on green
     BRAKING = "BRAKING"           # obstacle ahead inside braking distance: decelerate
     STOPPED = "STOPPED"           # standing still in front of an obstacle
     AVOIDING = "AVOIDING"         # (stretch) passing the obstacle in the left lane
@@ -70,7 +72,9 @@ class LaneEstimate:
     lane_width_m: float = 3.5
     confidence: float = 0.0                  # 0..1
     coeffs: Tuple[float, float, float] = (0.0, 0.0, 0.0)
-    source: str = "none"                     # "vision" | "map" | "none"
+    source: str = "none"                     # "vision" | "map" | "route" | "none"
+    curvature_ahead_1pm: Optional[float] = None  # largest |curvature| over the next metres (route only),
+                                                 # so the car slows down before a turn, not in it
     debug: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     def centre_y(self, x: np.ndarray | float) -> np.ndarray | float:
@@ -106,6 +110,21 @@ class ObstacleInfo:
     num_points: int = 0
     confidence: float = 0.0                  # fraction of recent frames with a detection
     raw_detected: bool = False               # this frame only, before debouncing
+    speed_mps: Optional[float] = None        # estimated speed of the obstacle along our lane (LeadTracker);
+                                             # None = not known yet (treated as standing still)
+
+
+@dataclass
+class TrafficLightInfo:
+    """The traffic light that controls the ego lane next (from the map + the light's current state)."""
+    present: bool
+    state: str = "Unknown"                   # "Red" | "Yellow" | "Green" | "Off" | "Unknown"
+    distance_m: float = float("inf")         # front bumper -> stop line, along the route (< 0 = passed)
+    light_id: int = -1
+
+    @staticmethod
+    def none() -> "TrafficLightInfo":
+        return TrafficLightInfo(present=False)
 
 
 @dataclass

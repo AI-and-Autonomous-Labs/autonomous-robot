@@ -29,6 +29,7 @@ class SensorRig:
         self.collision_count = 0
         self.invasion_count = 0
         self.last_collision = None
+        self.collision_log = []
         self._warmup_ticks = 3
         bp_lib = sim.world.get_blueprint_library()
         ego = sim.ego
@@ -94,7 +95,13 @@ class SensorRig:
         self.collision_count += 1
         other = getattr(event, "other_actor", None)
         self.last_collision = getattr(other, "type_id", "unknown")
-        log.warning("COLLISION with %s", self.last_collision)
+        try:
+            v = self.sim.ego.get_velocity()
+            speed = (v.x ** 2 + v.y ** 2 + v.z ** 2) ** 0.5
+        except Exception:
+            speed = float("nan")
+        self.collision_log.append(f"{self.last_collision} at {speed * 3.6:.0f} km/h")
+        log.warning("COLLISION with %s (ego %.1f km/h)", self.last_collision, speed * 3.6)
 
     def _on_invasion(self, event):
         self.invasion_count += 1

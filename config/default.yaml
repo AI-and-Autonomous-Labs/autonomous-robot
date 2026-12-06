@@ -74,6 +74,7 @@ lane_detection:
     yellow_h: [12, 40]        # HLS hue range of yellow paint
     yellow_s_min: 90
     sobel_min: 40             # horizontal gradient magnitude (0-255 scaled)
+    max_paint_width_m: 0.7    # paint wider than this from side to side (stop bars) is not a lane line; 0 = off
   windows: 12
   window_margin_m: 0.5
   min_pixels_window: 12
@@ -83,8 +84,32 @@ lane_detection:
   width_range_m: [2.6, 4.8]
   smoothing_alpha: 0.5        # 1 = no smoothing
   hold_frames: 6              # keep last estimate this many frames when detection drops out
+  hold_distance_m: 20.0       # with odometry: carry the last lane this far over unmarked road (junctions)
+  hold_max_frames: 60         # ...but never longer than this many frames
   obstacle_cut_margin_m: 0.5  # no shadow-paint search from this far before a detected obstacle (its body and
                               # shadow have the local contrast of paint); normal paint detection is not cut
+  joint_fit:                  # both lines not found -> fit one lane shape to the dashes of both lines
+    enabled: true
+    confidence: 0.8
+    gate_m: 0.8               # paint further than this from a predicted line is ignored
+    min_points: 40
+    min_dash_m: 0.8           # shorter pieces of paint are ignored
+    iterations: 6
+    paint_sigma_m: 0.08
+    pixels_per_sample: 15     # neighbouring pixels of one dash count as one measurement per this many
+    prior_sigma: [0.05, 0.01, 0.0005]  # how far offset [m], slope and c2 may move per frame without evidence
+  junction_handover:          # vision lanes: junctions have no paint -> steer on the route (city) or, without a
+    enabled: true             # route, at signalised junctions on the map's straightest lane, from before_m ahead until
+    before_m: 12.0            # after_m behind it and vision agrees with the map again (planning/lane_bridge.py)
+    after_m: 4.0
+    recover_frames: 5         # vision must agree with the route lane this many frames in a row ...
+    agree_m: 0.35             # ... offset within this
+    agree_deg: 5.0            # ... heading within this
+    max_extra_m: 80.0         # vision takes over anyway after this far without agreement
+    disagree_m: 0.6           # route mode only, outside junctions too: vision lost or off the route lane by
+    disagree_frames: 3        # more than this for this many frames -> route lane until they agree (null = off)
+    disagree_deg: 5.0         # ... or its heading by more than this
+    handback_max_curvature: 0.02   # vision gets the lane back only where the route bends less than this [1/m]
   map_bridge:                 # vision lost -> steer on the map lane for a short distance before SAFE_STOP
     enabled: false
     max_distance_m: 40.0      # bridge budget; refills after vision is back for recover_frames
@@ -112,6 +137,9 @@ control:
     lookahead_min_m: 3.0
     lookahead_time_s: 0.6
     feedforward_gain: 1.0
+    steer_gain_1pm: null      # measured curvature per unit steer; null = geometry (wheelbase + reported max
+                              # wheel angle). config/city.yaml sets 0.16 (model3, CARLA 1.0, 15-20 km/h):
+                              # the physics reports 70 deg but the steering curve gives ~27 deg in effect
     wheelbase_m: 2.9
     max_steer: 0.7            # |steer| limit at low speed
     max_steer_high_speed: 0.3 # |steer| limit at high_speed_mps
@@ -153,6 +181,65 @@ avoidance:                    # stretch goal (SCRUM-16/37)
   obstacle_length_m: 5.0      # assumed length if unknown
   speed_kmh: 15
 
+following:                    # adaptive cruise behind a moving vehicle (lanebot/planning/following.py)
+  standstill_gap_m: 4.0       # bumper gap when stopped behind a car
+  time_gap_s: 1.5             # gap = standstill_gap + time_gap * own speed
+  k_gap: 0.3                  # [1/s] speed correction per metre of gap error
+  lead_decel_mps2: 6.0        # assumed hardest braking of the car ahead (safety bound)
+  moving_speed_mps: 1.5       # an obstacle faster than this is a moving vehicle ...
+  stopped_speed_mps: 0.7      # ... until it is slower than this again
+  engage_margin_m: 15.0       # start following once the lead is closer than gap + this
+  drive_off_m: 1.0            # stopped behind a car: go once it moved this much further away
+  window_s: 0.6               # lead speed = own speed + slope of the distance over this window
+  min_samples: 6
+  jump_m: 3.0                 # distance jump larger than this = a different object
+
+traffic_lights:               # lanebot/sim/traffic_lights.py, lanebot/planning/traffic_light.py
+  enabled: true               # stop for red (and stoppable yellow) lights on the path ahead
+  stop_margin_m: 1.0          # bumper -> stop line when standing at the light
+  lookahead_m: 60.0
+  violation_m: 1.5            # bumper this far past the stop line while red = red-light violation
+  override: null              # scenarios: {state: Red, hold_s: 12, then: Green} for the first light ahead
+                              # (hold_s from the run start; add from: seen to count from first sighting)
+
+route:                        # city driving: planned route through junctions (lanebot/sim/route.py)
+  enabled: false              # false = old behaviour (straightest road, no turns)
+  length_m: 1500
+  step_m: 1.0
+  turns: []                   # e.g. [right, left, straight]: used at the junctions in this order ...
+  then: random                # ... then: random | turn | straight | left | right (turn = left or right at
+                              # random, straight only where neither exists; a turn that no lane offers at a
+                              # junction is kept for the next one)
+  seed: 42                    # route choices: a number = the same route every run, null = new route every run
+  lane_changes: true          # change to the neighbouring lane before a junction when the turn needs it
+  lookahead_m: 100.0          # choose the turn this far before the junction
+  lane_change_m: 20.0         # length of the lane change
+  lane_change_settle_m: 4.0   # not in the first metres of the section (finish the previous turn first)
+  junction_margin_m: 10.0     # lane change finished at least this far before the junction
+  lane_change_clear_ahead_m: 25.0    # start only if the target lane is free this far ahead (LiDAR) ...
+  lane_change_clear_behind_m: 20.0   # ... and this far behind (simulator positions: blind-spot radar stand-in)
+  fit_behind_m: 3.0           # route lane fitted over this window (short: junction turns are tight)
+  fit_ahead_min_m: 6.0
+  fit_ahead_time_s: 1.0
+  feedforward_preview_s: 0.3  # steering feed-forward = route curvature over the next v * this
+  curvature_preview_m: 20.0   # slow down for the sharpest curve this far ahead
+  corridor_length_m: 60.0     # obstacle corridor follows the route this far
+
+traffic:                      # background traffic (lanebot/sim/traffic.py)
+  enabled: false
+  vehicles: 30
+  walkers: 20
+  walkers_crossing: 0.05
+  tm_port: 8000
+  min_spawn_distance_m: 25
+  distance_to_leading_m: 2.5
+  speed_difference_pct: 20
+  ignore_lights_pct: 0
+  hybrid_physics: false
+  cars_only: true
+
+scripted_actors: []           # repeatable lead car / crossing pedestrian (lanebot/sim/scripted.py)
+
 obstacles:                    # spawned at start (SCRUM-25). distance is along the ego lane from the spawn point
   - blueprint: vehicle.mini.cooper # parked car (vehicle.audi.a2 does not exist in CARLA 1.0)
     distance_m: 70
@@ -172,4 +259,5 @@ display:
 run:
   max_time_s: 120
   stop_after_lap: false       # end the run after one lap (lap = back near the start after min_lap_m)
+  stop_at_route_end: true     # with a route: end the run when the end of the route is reached
   min_lap_m: 300

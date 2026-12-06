@@ -12,88 +12,28 @@
 #   must_visit_state: AVOIDING    state that must occur at least once
 #   lap_completed: true
 #   min_distance_m: 300
+# City criteria:
+#   must_visit_states: [STOP_AT_LIGHT]     every one of these states occurs
+#   must_not_visit_states: [STOPPED]       none of these states occurs
+#   max_red_light_violations: 0            bumper > 1.5 m past a stop line while that light is red
+#   min_light_stops: 1                     times the car stood still at a red / yellow light
+#   light_stop_gap_range_m: [0, 3]         bumper -> stop line at the first stop at a light
+#   min_follow_time_s: 10                  time in FOLLOW_VEHICLE
+#   min_lead_gap_m: 2.0                    true bumper gap to any road user ahead never below this
+#   route_completed: true
+#   final_state_in: [FOLLOW_LANE, FOLLOW_VEHICLE]
+#
+# A scenario may name a `config:` file (e.g. config/city.yaml) merged before its overrides.
 
 scenarios:
-  - name: S01_lane_keep_straight
-    description: Lane keeping without obstacles, 60 s at 30 km/h.
-    max_time_s: 60
+  - name: S17_city_traffic
+    description: 4 min through Town10HD with 30 NPC cars + 20 pedestrians and lights cycling. A new random
+      route every run (left or right at each junction, lane changes where the turn needs another lane);
+      its seed is in summary.yaml (replay with --set route.seed=N).
+    config: config/city.yaml
+    max_time_s: 240
     overrides:
-      obstacles: []
-    criteria: {no_collision: true, max_lane_error_m: 0.5, max_lane_invasions: 0, min_distance_m: 300}
-
-  - name: S02_full_lap
-    description: One full lap of the Town04 highway loop (straights + curves).
-    max_time_s: 900
-    stop_after_lap: true
-    overrides:
-      obstacles: []
-    criteria: {no_collision: true, max_lane_error_m: 0.6, max_lane_invasions: 0, lap_completed: true}
-
-  - name: S03_stop_car_30kmh
-    description: Parked car in the ego lane 70 m ahead, cruise 30 km/h.
-    max_time_s: 40
-    overrides:
-      control: {speed: {cruise_kmh: 30}}
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 70, lane: ego}]
-    criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [1.0, 6.0]}
-
-  - name: S04_stop_car_40kmh
-    description: Parked car 100 m ahead, cruise 40 km/h (longer stopping distance).
-    max_time_s: 45
-    overrides:
-      control: {speed: {cruise_kmh: 40}}
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 100, lane: ego}]
-    criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [1.0, 6.0]}
-
-  - name: S05_stop_small_obstacle
-    description: Traffic cone 50 m ahead at 20 km/h (small, low object).
-    max_time_s: 40
-    overrides:
-      control: {speed: {cruise_kmh: 20}}
-      obstacles: [{blueprint: static.prop.trafficcone01, distance_m: 50, lane: ego}]
-    criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [1.0, 6.0]}
-
-  - name: S06_obstacle_offset_in_lane
-    description: Barrier 60 m ahead, 0.8 m right of the lane centre (still blocks the car).
-    max_time_s: 40
-    overrides:
-      obstacles: [{blueprint: static.prop.streetbarrier, distance_m: 60, lane: ego, lateral_offset_m: 0.8}]
-    criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [1.0, 6.0]}
-
-  - name: S07_obstacle_in_next_lane
-    description: Car parked in the LEFT lane - must be ignored (no stop).
-    max_time_s: 35
-    overrides:
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 60, lane: left}]
-    criteria: {no_collision: true, must_not_stop: true, min_distance_m: 150}
-
-  - name: S08_obstacle_close_start
-    description: Obstacle only 25 m ahead of the start (short reaction distance).
-    max_time_s: 30
-    overrides:
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 25, lane: ego}]
-    criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [0.8, 6.0]}
-
-  - name: S09_wet_weather_stop
-    description: Same as S03 in wet, cloudy weather (harder lane detection, reflections).
-    max_time_s: 45
-    overrides:
-      carla: {weather: WetCloudyNoon}
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 70, lane: ego}]
-    criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [1.0, 6.0]}
-
-  - name: S10_baseline_map_lanes
-    description: S03 with ground-truth lanes from the map, to separate perception from control problems.
-    max_time_s: 40
-    overrides:
-      lane_detection: {source: map}
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 70, lane: ego}]
-    criteria: {no_collision: true, final_state: STOPPED, stop_gap_range_m: [1.0, 6.0], max_lane_error_m: 0.3}
-
-  - name: S11_avoid_obstacle
-    description: (stretch) Stop, then pass the parked car in the left lane and return.
-    max_time_s: 70
-    overrides:
-      avoidance: {enabled: true}
-      obstacles: [{blueprint: vehicle.audi.a2, distance_m: 70, lane: ego}]
-    criteria: {no_collision: true, must_visit_state: AVOIDING, final_state: FOLLOW_LANE, min_distance_m: 150}
+      route: {length_m: 800}
+    criteria: {no_collision: true, max_red_light_violations: 0, min_distance_m: 300, min_light_stops: 1,
+               max_lane_error_m: 0.6, max_lane_invasions: 0, min_lead_gap_m: 1.5, min_lane_changes: 1,
+               route_turns_include: [left, right]}

@@ -1,6 +1,7 @@
-# Install the carla client that MATCHES your CARLA server version, e.g.
-#   pip install carla==0.9.15
-# (or use the .whl / .egg shipped in CarlaUE4/PythonAPI/carla/dist)
+# Install the carla client that MATCHES your CARLA server version. For CARLA 1.0 use the wheel
+# shipped with the package, e.g.
+#   pip install <CARLA>\PythonAPI\carla\dist\carla-1.0-cp312-cp312-win_amd64.whl
+# (0.9.x: pip install carla==0.9.15, or the .whl/.egg in CarlaUE4/PythonAPI/carla/dist)
 numpy>=1.21
 opencv-python>=4.5
 pyyaml>=5.4

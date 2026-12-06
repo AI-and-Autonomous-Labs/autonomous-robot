@@ -47,11 +47,12 @@ def main():
     args = p.parse_args()
     cfg = config_from_args(args)
     import carla
+    from lanebot.sim.world import SLOW_OP_TIMEOUT_S, _base_map_name, resolve_map_name
     client = carla.Client(cfg["carla"]["host"], cfg["carla"]["port"])
-    client.set_timeout(cfg["carla"]["timeout_s"])
+    client.set_timeout(max(cfg["carla"]["timeout_s"], SLOW_OP_TIMEOUT_S))
     world = client.get_world()
-    if not world.get_map().name.split("/")[-1].startswith(cfg["carla"]["map"]):
-        world = client.load_world(cfg["carla"]["map"])
+    if _base_map_name(world.get_map().name) != _base_map_name(cfg["carla"]["map"]):
+        world = client.load_world(resolve_map_name(client, cfg["carla"]["map"]))
     cmap = world.get_map()
     colours = {"straight": carla.Color(0, 255, 0), "gentle": carla.Color(255, 200, 0), "sharp": carla.Color(255, 0, 0)}
     found = {"straight": [], "gentle": [], "sharp": []}
