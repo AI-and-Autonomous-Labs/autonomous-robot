@@ -101,7 +101,7 @@ safety distances, avoidance and run length. Override from the command line with
 | SCRUM-29 | Lateral offset + heading error, debug overlay | `lane_detector.py`, `lanebot/utils/debug_view.py`, `scripts/eval_lane_detector.py` |
 | SCRUM-30 | PID steering with gains in config | `lanebot/control/pid.py`, `lateral.py` |
 | SCRUM-31 | Speed reduction in curves, steering limits | `lanebot/control/longitudinal.py` (`SpeedPlanner`), `lateral.py` |
-| SCRUM-32 | Tune until a lap stays in lane, lane-error plot | `scripts/run.py --lap`, `scripts/plot_run.py`, scenario S02 |
+| SCRUM-32 | Tune until a lap stays in lane, lane-error plot | `scripts/run.py --lap`, `scripts/plot_run.py` |
 | SCRUM-33 | Obstacle detection from LiDAR in the ego lane | `lanebot/perception/obstacle_detector.py` |
 | SCRUM-34 | Noise filter, ignore other lanes, measure range | `obstacle_detector.py`, `scripts/measure_detection_range.py` |
 | SCRUM-35 | Safe stopping distance and thresholds | `lanebot/planning/safety.py` |
@@ -147,14 +147,14 @@ See [`docs/architecture.md`](docs/architecture.md) for the data flow, interfaces
 | Scripted actors | lead car with a speed profile, pedestrian crossing the lane, for repeatable tests | `lanebot/sim/scripted.py`, `scripted_actors:` |
 
 New states: `FOLLOW_VEHICLE` and `STOP_AT_LIGHT` (see [`docs/architecture.md`](docs/architecture.md)).
-Scenarios S12–S19 test them; the debug window shows the next light and the lead car's speed.
+Scenario S17 tests them; the debug window shows the next light and the lead car's speed.
 
 ```bash
 python scripts/run.py --config config/city.yaml                               # route lanes (ground truth)
 python scripts/run.py --config config/city.yaml --set lane_detection.source=vision
 python scripts/run.py --config config/city.yaml --set traffic.vehicles=50 --set traffic.walkers=40
 python scripts/run.py --config config/city.yaml --set "route.turns=[right,straight]" --set route.then=straight
-python scripts/run_scenarios.py --only S12 S13 S14 S15 S16 S17 S18 S19
+python scripts/run_scenarios.py --only S17
 ```
 
 ## Known limitations
@@ -165,18 +165,18 @@ python scripts/run_scenarios.py --only S12 S13 S14 S15 S16 S17 S18 S19
 * Without a route (`route.enabled: false`, the Town04 default) the map reference and the obstacle corridor
   assume the car goes straight on at junctions (with camera lanes the car steers on that straightest map lane
   through junctions that have a traffic light). With a route they follow the planned turn.
-* Traffic lights are obeyed in every scenario, also on the Town04 loop (the S02 lap passes a signalised junction; S02b forces it red).
+* Traffic lights are obeyed everywhere, also on the Town04 loop (the lap passes a signalised junction).
 * Traffic-light states come from the simulator (like V2I), not from recognising the light in the camera image.
 * Camera lane detection is tuned on Town04's highway paint. In Town10HD it often disagrees with the map
   (crosswalks, stop lines, junction paint), so with camera lanes in the city the map cross-check steers most of
-  the way: in S18 the camera steered about 28 % of the distance. Re-tune `lane_detection.threshold` on Town10HD
+  the way: in S17 with `lane_detection.source: vision` the camera steered about 28 % of the distance. Re-tune `lane_detection.threshold` on Town10HD
   (`scripts/record_samples.py --config config/city.yaml --set traffic.enabled=false`, then `scripts/eval_lane_detector.py`) to raise that.
 * Lane changes happen only for a planned turn, never to pass slower traffic, and there is no
   unprotected-left-turn logic (oncoming traffic at a left turn is handled only by the obstacle corridor).
 * The lane-change clearance check sees ahead with the LiDAR, but beside and behind it uses the simulator's
   actor positions (a stand-in for a blind-spot radar): the front LiDAR cannot see there.
 * The LiDAR corridor only sees what is already in the ego lane: a pedestrian stepping out closer than the
-  braking distance cannot be avoided (S14 starts the crossing early enough to be fair).
+  braking distance cannot be avoided.
 * Lead-car speed comes from the distance history (~0.3 s to settle), so a car cutting in is first treated as a
   standing obstacle. In junction turns the gap is measured straight ahead, which is conservative.
 * `control.lateral.steer_gain_1pm` (city preset) is measured for the Tesla Model 3 at 15–20 km/h; another

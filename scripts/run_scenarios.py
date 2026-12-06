@@ -1,7 +1,7 @@
 """SCRUM-42: run all test scenarios, check pass criteria, record results.
 
     python scripts/run_scenarios.py                       # all scenarios
-    python scripts/run_scenarios.py --only S03 S07        # name prefixes
+    python scripts/run_scenarios.py --only S17            # name prefixes
     python scripts/run_scenarios.py --repeat 3            # repeat each (flakiness check)
 
 Results: runs/scenarios-<time>/results.csv and results.md (paste the table

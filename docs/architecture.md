@@ -104,7 +104,7 @@ limits (cruise, obstacle or lead vehicle, stop line), so the state only labels t
   cross-checked against the map: lost, or off by more than 0.6 m or 5° for 3 frames, and the route lane takes over
   (the camera gets the lane back only where the route bends less than 0.02 1/m: in bends it lags)
   until they agree again. `summary.yaml` reports the share of the distance driven on each lane source.
-  Without a route (Town04 scenarios) the handover applies only at junctions with a traffic light, using the
+  Without a route (e.g. Town04) the handover applies only at junctions with a traffic light, using the
   map's straightest lane: after stopping on the stop line the camera sees only the junction and must not
   steer on stray paint. Other junctions (highway ramps) are left to the camera, as before. The route lane gives offset/heading from a short polynomial fit and the steering feed-forward from
   the route's own curvature; the obstacle corridor follows the route points (`lateral_to_path`).

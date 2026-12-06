@@ -31,7 +31,7 @@ That is the default setup: a parked car 70 m ahead, drive up and stop. Other run
 
 | What | Command |
 |---|---|
-| Pass the parked car (S11) | `.venv\Scripts\python.exe scripts\run.py --avoid --time 70` |
+| Pass a parked car | `.venv\Scripts\python.exe scripts\run.py --avoid --time 70` |
 | Full lap, camera only | `.venv\Scripts\python.exe scripts\run.py --lap --no-obstacles --time 900 --set vehicle.spawn.lane_shift=1` |
 | Full lap with the map fallback | the full-lap command plus `--set lane_detection.map_bridge.enabled=true` |
 | Steer on map data instead of the camera | add `--lane-source map` |
@@ -46,14 +46,12 @@ Keep `lane_shift=1` for the lap. Without it the car starts in the rightmost lane
 
 Any config value can be overridden with `--set key=value`, for example `--set control.speed.cruise_kmh=40`.
 
-## 3. Run the graded scenarios while watching
+## 3. Run the city scenario while watching
 
 The scenario runner hides the debug window unless you pass `--display`:
 
 ```
 .venv\Scripts\python.exe scripts\run_scenarios.py --display
-.venv\Scripts\python.exe scripts\run_scenarios.py --only S11 --display
-.venv\Scripts\python.exe scripts\run_scenarios.py --only S12 S13 S14 S15 S16 S17 S18 S19   # city scenarios
 ```
 
 The results table is printed at the end and saved as `runs\scenarios-<date>-<time>\results.md`.
